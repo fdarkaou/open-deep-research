@@ -50,3 +50,5 @@ yarn.lock
 .vscode/
 *.swp
 *.swo
+.aider*
+shell.nix
