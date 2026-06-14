@@ -13,7 +13,7 @@ export async function POST(req: NextRequest) {
 
     // Add API key validation
     if (process.env.NEXT_PUBLIC_ENABLE_API_KEYS === "true") {
-      if (!openaiKey || !firecrawlKey) {
+      if (!openaiKey || (!firecrawlKey && !process.env.CRW_API_KEY)) {
         return NextResponse.json(
           { error: "API keys are required but not provided" },
           { status: 401 }
