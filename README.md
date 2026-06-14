@@ -63,6 +63,19 @@ This project is proudly sponsored by [AnotherWrapper](https://anotherwrapper.com
    NEXT_PUBLIC_ENABLE_API_KEYS=false  # Set to false to disable API key dialog
    ```
 
+   #### Using fastCRW instead of Firecrawl (optional)
+
+   [fastCRW](https://fastcrw.com) is a Firecrawl-compatible web scraper (single
+   binary; self-host or cloud). To route web search/scraping through fastCRW,
+   set `CRW_API_KEY` instead of `FIRECRAWL_KEY`:
+
+   ```bash
+   CRW_API_KEY=your-crw-api-key
+   # Defaults to the managed cloud (https://fastcrw.com/api).
+   # For a self-hosted engine, point at your own server:
+   # CRW_BASE_URL=http://localhost:3000
+   ```
+
 3. **Run the App**
    ```bash
    npm run dev

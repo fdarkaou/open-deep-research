@@ -22,12 +22,32 @@ type DeepResearchOptions = {
   firecrawlKey?: string;
 };
 
-// Update the firecrawl initialization to use the provided key
-const getFirecrawl = (apiKey?: string) =>
-  new FirecrawlApp({
+// Default base URL for fastCRW managed cloud (Firecrawl-compatible API).
+// Override with CRW_BASE_URL to point at a self-hosted engine.
+const CRW_CLOUD_BASE_URL = 'https://fastcrw.com/api';
+
+// Update the firecrawl initialization to use the provided key.
+//
+// fastCRW is a Firecrawl-compatible web data engine, so it reuses the same
+// FirecrawlApp client with a different base URL. When CRW_API_KEY or
+// CRW_BASE_URL is configured (or no Firecrawl base URL is set), requests are
+// routed to fastCRW; otherwise the existing Firecrawl behavior is preserved.
+const getFirecrawl = (apiKey?: string) => {
+  const useCrw =
+    Boolean(process.env.CRW_API_KEY) || Boolean(process.env.CRW_BASE_URL);
+
+  if (useCrw) {
+    return new FirecrawlApp({
+      apiKey: process.env.CRW_API_KEY ?? apiKey ?? process.env.FIRECRAWL_KEY ?? '',
+      apiUrl: process.env.CRW_BASE_URL ?? CRW_CLOUD_BASE_URL,
+    });
+  }
+
+  return new FirecrawlApp({
     apiKey: apiKey ?? process.env.FIRECRAWL_KEY ?? '',
     apiUrl: process.env.FIRECRAWL_BASE_URL,
   });
+};
 
 // Helper function to format progress messages consistently
 const formatProgress = {
