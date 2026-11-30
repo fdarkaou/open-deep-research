@@ -1,71 +1,83 @@
 import { createOpenAI } from '@ai-sdk/openai';
-import { getEncoding } from 'js-tiktoken';
+import { getEncoding, type Tiktoken } from 'js-tiktoken';
 
+import { DEFAULT_MODEL_ID } from './models';
 import { RecursiveCharacterTextSplitter } from './text-splitter';
 
-// Model Display Information
-export const AI_MODEL_DISPLAY = {
-  'gpt-4o': {
-    id: 'gpt-4o',
-    name: 'GPT-4o',
-    logo: '/providers/openai.webp',
-    vision: true,
-  },
-  'gpt-4o-mini': {
-    id: 'gpt-4o-mini',
-    name: 'GPT-4o mini',
-    logo: '/providers/openai.webp',
-    vision: true,
-  },
-  'o3-mini': {
-    id: 'o3-mini',
-    name: 'o3 mini',
-    logo: '/providers/openai.webp',
-    vision: false,
-  },
-} as const;
+export {
+  AI_MODEL_DISPLAY,
+  availableModels,
+  DEFAULT_MODEL_ID,
+  isKnownModel,
+  type AIModel,
+  type AIModelDisplayInfo,
+} from './models';
 
-export type AIModel = keyof typeof AI_MODEL_DISPLAY;
-export type AIModelDisplayInfo = (typeof AI_MODEL_DISPLAY)[AIModel];
-export const availableModels = Object.values(AI_MODEL_DISPLAY);
+export function resolveModelId(modelId?: string): string {
+  const envOverride = process.env.OPENAI_MODEL?.trim();
+  if (envOverride) {
+    return envOverride;
+  }
+  const requested = modelId?.trim();
+  return requested || DEFAULT_MODEL_ID;
+}
 
-// OpenAI Client
-const openai = createOpenAI({
-  apiKey: process.env.OPENAI_KEY!,
-});
+export function resolveOpenAIApiKey(apiKey?: string): string {
+  return (
+    apiKey?.trim() ||
+    process.env.OPENAI_API_KEY?.trim() ||
+    process.env.OPENAI_KEY?.trim() ||
+    ''
+  );
+}
 
-// Create model instances with configurations
-export function createModel(modelId: AIModel, apiKey?: string) {
+export function resolveOpenAIBaseURL(): string | undefined {
+  const baseURL = process.env.OPENAI_BASE_URL?.trim();
+  return baseURL || undefined;
+}
+
+export function createModel(modelId?: string, apiKey?: string) {
+  const resolvedModelId = resolveModelId(modelId);
+  const resolvedApiKey = resolveOpenAIApiKey(apiKey);
+  const baseURL = resolveOpenAIBaseURL();
+
   const client = createOpenAI({
-    apiKey: apiKey || process.env.OPENAI_KEY!,
+    apiKey: resolvedApiKey,
+    ...(baseURL ? { baseURL } : {}),
   });
 
-  return client(modelId, {
-    structuredOutputs: true,
-    ...(modelId === 'o3-mini' ? { reasoningEffort: 'medium' } : {}),
-  });
+  // Use Chat Completions for custom OpenAI-compatible gateways (OpenRouter, Ollama, vLLM, Azure)
+  return baseURL ? client.chat(resolvedModelId) : client(resolvedModelId);
 }
 
 // Token handling
-const MinChunkSize = 140;
-const encoder = getEncoding('o200k_base');
+const MIN_CHUNK_SIZE = 140;
+let cachedEncoder: Tiktoken | null = null;
 
-// trim prompt to maximum context size
-export function trimPrompt(prompt: string, contextSize = 120_000) {
-  if (!prompt) {
+function getEncoder(): Tiktoken {
+  if (!cachedEncoder) {
+    cachedEncoder = getEncoding('o200k_base');
+  }
+  return cachedEncoder;
+}
+
+// Trim prompt to maximum context size in tokens
+export function trimPrompt(prompt: string, contextSize = 120_000): string {
+  if (!prompt || contextSize <= 0) {
     return '';
   }
 
+  const encoder = getEncoder();
   const length = encoder.encode(prompt).length;
   if (length <= contextSize) {
     return prompt;
   }
 
   const overflowTokens = length - contextSize;
-  // on average it's 3 characters per token, so multiply by 3 to get a rough estimate of the number of characters
+  // On average ~3 characters per token, estimate the target character length
   const chunkSize = prompt.length - overflowTokens * 3;
-  if (chunkSize < MinChunkSize) {
-    return prompt.slice(0, MinChunkSize);
+  if (chunkSize < MIN_CHUNK_SIZE) {
+    return prompt.slice(0, MIN_CHUNK_SIZE);
   }
 
   const splitter = new RecursiveCharacterTextSplitter({
@@ -74,11 +86,11 @@ export function trimPrompt(prompt: string, contextSize = 120_000) {
   });
   const trimmedPrompt = splitter.splitText(prompt)[0] ?? '';
 
-  // last catch, there's a chance that the trimmed prompt is same length as the original prompt, due to how tokens are split & innerworkings of the splitter, handle this case by just doing a hard cut
-  if (trimmedPrompt.length === prompt.length) {
+  // Guard against splitter returning an identical length string
+  if (trimmedPrompt.length >= prompt.length) {
     return trimPrompt(prompt.slice(0, chunkSize), contextSize);
   }
 
-  // recursively trim until the prompt is within the context size
+  // Recursively trim until within the context size
   return trimPrompt(trimmedPrompt, contextSize);
 }

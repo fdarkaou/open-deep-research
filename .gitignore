@@ -29,6 +29,7 @@ coverage
 out/
 build
 dist
+*.tsbuildinfo
 
 
 # Debug
@@ -40,8 +41,7 @@ yarn-error.log*
 .DS_Store
 *.pem
 
-# Package Manager Lock Files
-package-lock.json
+# Other Package Manager Lock Files (npm package-lock.json is committed)
 pnpm-lock.yaml
 yarn.lock
 

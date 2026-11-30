@@ -1,9 +1,8 @@
-"use client";
+'use client';
 
-import { useEffect, useRef, useState } from "react";
-import Image from "next/image";
-import cx from "classnames";
-import { motion } from "framer-motion";
+import { useEffect, useRef, useState } from 'react';
+import Image from 'next/image';
+import { motion } from 'framer-motion';
 import {
   ArrowUpIcon,
   CheckCircleIcon,
@@ -11,15 +10,17 @@ import {
   DownloadIcon,
   Settings2,
   XCircleIcon,
-} from "lucide-react";
+} from 'lucide-react';
 
-import { Button } from "@/components/ui/button";
-import { Slider } from "@/components/ui/slider";
+import { ApiKeyDialog } from '@/components/chat/api-key-dialog';
+import { Button } from '@/components/ui/button';
+import { Slider } from '@/components/ui/slider';
 import {
   availableModels,
+  DEFAULT_MODEL_ID,
   type AIModelDisplayInfo,
-} from "@/lib/deep-research/ai/providers";
-import { ApiKeyDialog } from "@/components/chat/api-key-dialog";
+} from '@/lib/deep-research/ai/models';
+import { cn } from '@/lib/utils';
 
 interface MultimodalInputProps {
   onSubmit: (
@@ -28,11 +29,10 @@ interface MultimodalInputProps {
       breadth: number;
       depth: number;
       modelId: string;
-    }
+    },
   ) => void;
   isLoading: boolean;
   placeholder?: string;
-  isAuthenticated?: boolean;
   onDownload?: () => void;
   canDownload?: boolean;
 }
@@ -40,62 +40,60 @@ interface MultimodalInputProps {
 export function MultimodalInput({
   onSubmit,
   isLoading,
-  placeholder = "What would you like to research?",
+  placeholder = 'What would you like to research?',
   onDownload,
   canDownload = false,
 }: MultimodalInputProps) {
-  const [input, setInput] = useState("");
+  const [input, setInput] = useState('');
   const [breadth, setBreadth] = useState(4);
   const [depth, setDepth] = useState(2);
   const [selectedModel, setSelectedModel] = useState<AIModelDisplayInfo>(
-    availableModels.find((model) => model.id === "o3-mini") ||
-      availableModels[0]
+    availableModels.find(model => model.id === DEFAULT_MODEL_ID) ||
+      availableModels[0],
   );
   const [isModelDropdownOpen, setIsModelDropdownOpen] = useState(false);
   const [showApiKeyPrompt, setShowApiKeyPrompt] = useState(false);
   const [hasKeys, setHasKeys] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
-  // Read the feature flag from environment variables.
-  const enableApiKeys = process.env.NEXT_PUBLIC_ENABLE_API_KEYS === "true";
-  // When API keys are disabled via env flag, always consider keys as present.
+  const enableApiKeys = process.env.NEXT_PUBLIC_ENABLE_API_KEYS === 'true';
   const effectiveHasKeys = enableApiKeys ? hasKeys : true;
 
-  // Check for keys using the consolidated endpoint
   useEffect(() => {
     const checkKeys = async () => {
-      const res = await fetch("/api/keys");
-      const data = await res.json();
-      setHasKeys(data.keysPresent);
-      if (!data.keysPresent && enableApiKeys) {
-        setShowApiKeyPrompt(true);
-      } else {
-        setShowApiKeyPrompt(false);
+      try {
+        const res = await fetch('/api/keys');
+        if (!res.ok) return;
+        const data = (await res.json()) as { keysPresent?: boolean };
+        const present = Boolean(data.keysPresent);
+        setHasKeys(present);
+        setShowApiKeyPrompt(!present && enableApiKeys);
+      } catch (error) {
+        console.error('Error checking API keys:', error);
       }
     };
     checkKeys();
   }, [enableApiKeys]);
 
-  // New: Remove API keys handler
   const handleRemoveKeys = async () => {
-    if (!window.confirm("Are you sure you want to remove your API keys?"))
+    if (!window.confirm('Are you sure you want to remove your API keys?')) {
       return;
+    }
     try {
-      const res = await fetch("/api/keys", {
-        method: "DELETE",
+      const res = await fetch('/api/keys', {
+        method: 'DELETE',
       });
       if (res.ok) {
         setHasKeys(false);
       }
     } catch (error) {
-      console.error("Error removing keys:", error);
+      console.error('Error removing keys:', error);
     }
   };
 
   const handleSubmit = () => {
     if (!input.trim() || isLoading) return;
     if (enableApiKeys && !effectiveHasKeys) {
-      // Re-open the API key modal if keys are missing
       setShowApiKeyPrompt(true);
       return;
     }
@@ -104,12 +102,12 @@ export function MultimodalInput({
       depth,
       modelId: selectedModel.id,
     });
-    setInput("");
+    setInput('');
   };
 
   useEffect(() => {
     if (textareaRef.current) {
-      textareaRef.current.style.height = "inherit";
+      textareaRef.current.style.height = 'inherit';
       textareaRef.current.style.height = `${textareaRef.current.scrollHeight}px`;
     }
   }, [input]);
@@ -128,7 +126,6 @@ export function MultimodalInput({
 
   return (
     <div className="relative w-full flex flex-col gap-4 border-none">
-      {/* Conditionally render API key dialog only if enabled */}
       {enableApiKeys && (
         <ApiKeyDialog
           show={showApiKeyPrompt}
@@ -144,24 +141,23 @@ export function MultimodalInput({
         ref={textareaRef}
         placeholder={placeholder}
         value={input}
-        onChange={(e) => setInput(e.target.value)}
-        className={cx(
-          "bg-white min-h-[72px] max-h-[calc(100dvh-200px)] overflow-y-auto text-sm w-full",
-          "overflow-hidden resize-none px-4 pb-10 pt-4 rounded-2xl",
-          "outline-none focus:outline-none focus:ring-0 border-0"
+        onChange={e => setInput(e.target.value)}
+        className={cn(
+          'bg-white min-h-[72px] max-h-[calc(100dvh-200px)] overflow-y-auto text-sm w-full',
+          'overflow-hidden resize-none px-4 pb-10 pt-4 rounded-2xl',
+          'outline-none focus:outline-none focus:ring-0 border-0',
         )}
         rows={3}
-        onKeyDown={(e) => {
-          if (e.key === "Enter" && !e.shiftKey) {
+        onKeyDown={e => {
+          if (e.key === 'Enter' && !e.shiftKey) {
             e.preventDefault();
             handleSubmit();
           }
         }}
       />
 
-      {/* Mobile Controls - Shown in a row above the input */}
+      {/* Mobile Controls */}
       <div className="md:hidden flex flex-wrap gap-2 px-4 py-2 border-t border-border/40 bg-background/80 rounded-xl backdrop-blur-sm">
-        {/* API Keys Status */}
         <button
           type="button"
           onClick={
@@ -192,7 +188,6 @@ export function MultimodalInput({
           )}
         </button>
 
-        {/* Model Selector with Dropdown */}
         <div className="relative">
           <button
             type="button"
@@ -209,7 +204,7 @@ export function MultimodalInput({
             {selectedModel.name}
             <ChevronDown
               className={`ml-1 h-4 w-4 transition-transform ${
-                isModelDropdownOpen ? "rotate-180" : ""
+                isModelDropdownOpen ? 'rotate-180' : ''
               }`}
             />
           </button>
@@ -217,9 +212,10 @@ export function MultimodalInput({
           {isModelDropdownOpen && (
             <div className="absolute left-0 top-full mt-1 z-50 w-48 rounded-md bg-background shadow-lg border border-border/40">
               <div className="py-1">
-                {availableModels.map((model) => (
+                {availableModels.map(model => (
                   <button
                     key={model.id}
+                    type="button"
                     onClick={() => {
                       setSelectedModel(model);
                       setIsModelDropdownOpen(false);
@@ -229,8 +225,8 @@ export function MultimodalInput({
                       flex items-center gap-2
                       ${
                         selectedModel.id === model.id
-                          ? "bg-muted"
-                          : "hover:bg-muted/50"
+                          ? 'bg-muted'
+                          : 'hover:bg-muted/50'
                       }
                     `}
                   >
@@ -249,12 +245,11 @@ export function MultimodalInput({
           )}
         </div>
 
-        {/* Research Controls */}
         <div className="flex items-center gap-2">
           <span className="text-xs text-muted-foreground">B:{breadth}</span>
           <Slider
             value={[breadth]}
-            min={2}
+            min={1}
             max={10}
             step={1}
             className="w-20"
@@ -274,13 +269,11 @@ export function MultimodalInput({
           />
         </div>
 
-        {/* Mobile Download Button */}
         {canDownload && <DownloadButton />}
       </div>
 
-      {/* Desktop Controls - Original layout */}
+      {/* Desktop Controls */}
       <div className="hidden md:flex bg-white absolute bottom-0 py-3 left-2 gap-2 items-center">
-        {/* Original desktop controls - unchanged */}
         <button
           type="button"
           onClick={
@@ -311,11 +304,10 @@ export function MultimodalInput({
           )}
         </button>
 
-        {/* Model Selector with Dropdown */}
         <div className="relative">
           <button
             type="button"
-            className="cursor-pointer text-xs inline-flex items-center justify-center text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 text-muted-foreground hover:text-primary/80 h-7 rounded-md px-2 py-1"
+            className="cursor-pointer text-xs inline-flex items-center justify-center font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 text-muted-foreground hover:text-primary/80 h-7 rounded-md px-2 py-1"
             onClick={() => setIsModelDropdownOpen(!isModelDropdownOpen)}
           >
             <Image
@@ -328,7 +320,7 @@ export function MultimodalInput({
             {selectedModel.name}
             <ChevronDown
               className={`ml-1 h-4 w-4 transition-transform ${
-                isModelDropdownOpen ? "rotate-180" : ""
+                isModelDropdownOpen ? 'rotate-180' : ''
               }`}
             />
           </button>
@@ -336,9 +328,10 @@ export function MultimodalInput({
           {isModelDropdownOpen && (
             <div className="absolute left-0 bottom-full mb-1 z-50 w-48 rounded-md bg-background shadow-lg border border-border/40">
               <div className="py-1">
-                {availableModels.map((model) => (
+                {availableModels.map(model => (
                   <button
                     key={model.id}
+                    type="button"
                     onClick={() => {
                       setSelectedModel(model);
                       setIsModelDropdownOpen(false);
@@ -348,8 +341,8 @@ export function MultimodalInput({
                       flex items-center gap-2
                       ${
                         selectedModel.id === model.id
-                          ? "bg-muted"
-                          : "hover:bg-muted/50"
+                          ? 'bg-muted'
+                          : 'hover:bg-muted/50'
                       }
                     `}
                   >
@@ -375,7 +368,7 @@ export function MultimodalInput({
             </span>
             <Slider
               value={[breadth]}
-              min={2}
+              min={1}
               max={10}
               step={1}
               className="w-24"
@@ -398,7 +391,6 @@ export function MultimodalInput({
           </div>
         </div>
 
-        {/* Desktop Download Button */}
         {canDownload && <DownloadButton />}
       </div>
 
@@ -407,11 +399,12 @@ export function MultimodalInput({
         className="rounded-full p-1.5 h-fit absolute bottom-2 right-2 m-0.5 border dark:border-zinc-600"
         onClick={handleSubmit}
         disabled={!input.trim() || isLoading}
+        aria-label="Submit research query"
       >
         {isLoading ? (
           <motion.div
             animate={{ rotate: 360 }}
-            transition={{ duration: 1, repeat: Infinity, ease: "linear" }}
+            transition={{ duration: 1, repeat: Infinity, ease: 'linear' }}
           >
             <Settings2 className="h-4 w-4" />
           </motion.div>

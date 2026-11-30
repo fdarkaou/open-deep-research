@@ -1,63 +1,62 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextRequest, NextResponse } from 'next/server';
 
-import { AIModel } from "@/lib/deep-research/ai/providers";
-import { generateFeedback } from "@/lib/deep-research/feedback";
+import { generateFeedback } from '@/lib/deep-research/feedback';
+import { feedbackRequestSchema } from '@/lib/deep-research/schemas';
 
 export async function POST(req: NextRequest) {
+  let rawBody: unknown;
   try {
-    const { query, numQuestions, modelId = "o3-mini" } = await req.json();
+    rawBody = await req.json();
+  } catch {
+    return NextResponse.json(
+      { error: 'Invalid JSON payload' },
+      { status: 400 },
+    );
+  }
 
-    // Retrieve API key(s) from secure cookies
-    const openaiKey = req.cookies.get("openai-key")?.value;
-    const firecrawlKey = req.cookies.get("firecrawl-key")?.value;
-
-    // Add API key validation
-    if (process.env.NEXT_PUBLIC_ENABLE_API_KEYS === "true") {
-      if (!openaiKey || !firecrawlKey) {
-        return NextResponse.json(
-          { error: "API keys are required but not provided" },
-          { status: 401 }
-        );
-      }
-    }
-
-    console.log("\n🔍 [FEEDBACK ROUTE] === Request Started ===");
-    console.log("Query:", query);
-    console.log("Model ID:", modelId);
-    console.log("Number of Questions:", numQuestions);
-    console.log("API Keys Present:", {
-      OpenAI: openaiKey ? "✅" : "❌",
-      FireCrawl: firecrawlKey ? "✅" : "❌",
-    });
-
-    try {
-      const questions = await generateFeedback({
-        query,
-        numQuestions,
-        modelId: modelId as AIModel,
-        apiKey: openaiKey,
-      });
-
-      console.log("\n✅ [FEEDBACK ROUTE] === Success ===");
-      console.log("Generated Questions:", questions);
-      console.log("Number of Questions Generated:", questions.length);
-
-      return NextResponse.json({ questions });
-    } catch (error) {
-      console.error("\n❌ [FEEDBACK ROUTE] === Generation Error ===");
-      console.error("Error:", error);
-      throw error;
-    }
-  } catch (error) {
-    console.error("\n💥 [FEEDBACK ROUTE] === Route Error ===");
-    console.error("Error:", error);
-
+  const parsed = feedbackRequestSchema.safeParse(rawBody);
+  if (!parsed.success) {
     return NextResponse.json(
       {
-        error: "Feedback generation failed",
-        details: error instanceof Error ? error.message : String(error),
+        error: 'Invalid feedback request',
+        details: parsed.error.flatten().fieldErrors,
       },
-      { status: 500 }
+      { status: 400 },
+    );
+  }
+
+  const { query, numQuestions, modelId } = parsed.data;
+
+  const openaiKey = req.cookies.get('openai-key')?.value;
+  const firecrawlKey = req.cookies.get('firecrawl-key')?.value;
+
+  if (process.env.NEXT_PUBLIC_ENABLE_API_KEYS === 'true') {
+    if (!openaiKey || !firecrawlKey) {
+      return NextResponse.json(
+        { error: 'API keys are required but not provided' },
+        { status: 401 },
+      );
+    }
+  }
+
+  try {
+    const questions = await generateFeedback({
+      query,
+      numQuestions,
+      modelId,
+      apiKey: openaiKey,
+      signal: req.signal,
+    });
+
+    return NextResponse.json({ questions });
+  } catch (error) {
+    if (req.signal.aborted) {
+      return new NextResponse(null, { status: 499 });
+    }
+    console.error('[feedback] Failed to generate clarifying questions:', error);
+    return NextResponse.json(
+      { error: 'Failed to generate clarifying questions' },
+      { status: 500 },
     );
   }
 }

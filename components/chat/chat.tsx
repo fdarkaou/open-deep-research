@@ -1,85 +1,113 @@
-"use client";
+'use client';
 
-import { useState, useEffect } from "react";
-import { Message } from "ai";
-import { motion } from "framer-motion";
-import { BrainCircuitIcon, GithubIcon, PanelRightOpen } from "lucide-react";
+import { useEffect, useRef, useState } from 'react';
+import { motion } from 'framer-motion';
+import {
+  AlertCircleIcon,
+  BrainCircuitIcon,
+  GithubIcon,
+  PanelRightOpen,
+} from 'lucide-react';
 
-import { useScrollToBottom } from "@/lib/hooks/use-scroll-to-bottom";
+import { useScrollToBottom } from '@/lib/hooks/use-scroll-to-bottom';
 
-import DownloadTxtButton from "./download-txt";
-import { MultimodalInput } from "./input";
-import { PreviewMessage, ProgressStep } from "./message";
-import { ResearchProgress } from "./research-progress";
+import { DownloadReportButton } from './download-report';
+import { MultimodalInput } from './input';
+import {
+  type ChatMessage,
+  PreviewMessage,
+  type ProgressStep,
+} from './message';
+import { ResearchProgress } from './research-progress';
+
+async function extractErrorMessage(
+  response: Response,
+  fallback: string,
+): Promise<string> {
+  try {
+    const data = (await response.json()) as {
+      error?: string;
+      message?: string;
+    };
+    return data.error || data.message || fallback;
+  } catch {
+    return `${fallback} (HTTP ${response.status})`;
+  }
+}
 
 export function Chat({
-  id,
   initialMessages,
 }: {
-  id: string;
-  initialMessages: Message[];
+  id?: string;
+  initialMessages: ChatMessage[];
 }) {
-  const [messages, setMessages] = useState<Message[]>(initialMessages);
+  const [messages, setMessages] = useState<ChatMessage[]>(initialMessages);
   const [isLoading, setIsLoading] = useState(false);
   const [progress, setProgress] = useState<ProgressStep[]>([]);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [containerRef, messagesEndRef] = useScrollToBottom<HTMLDivElement>();
+  const abortControllerRef = useRef<AbortController | null>(null);
 
-  // New state to store the final report text
   const [finalReport, setFinalReport] = useState<string | null>(null);
-
-  // States for interactive feedback workflow
-  const [stage, setStage] = useState<"initial" | "feedback" | "researching">(
-    "initial"
+  const [stage, setStage] = useState<'initial' | 'feedback' | 'researching'>(
+    'initial',
   );
-  const [initialQuery, setInitialQuery] = useState("");
-
-  // Add state for mobile progress panel visibility
+  const [initialQuery, setInitialQuery] = useState('');
   const [showProgress, setShowProgress] = useState(false);
-
-  // New state to track if we're on mobile (using 768px as breakpoint for md)
   const [isMobile, setIsMobile] = useState<boolean>(false);
+
   useEffect(() => {
     const handleResize = () => {
       setIsMobile(window.innerWidth < 768);
     };
     handleResize();
-    window.addEventListener("resize", handleResize);
-    return () => window.removeEventListener("resize", handleResize);
+    window.addEventListener('resize', handleResize);
+    return () => {
+      window.removeEventListener('resize', handleResize);
+      abortControllerRef.current?.abort();
+    };
   }, []);
 
-  // Update the condition to only be true when there are actual research steps
   const hasStartedResearch =
     progress.filter(
-      (step) =>
-        // Only count non-report steps or initial report steps
-        step.type !== "report" ||
-        step.content.includes("Generating") ||
-        step.content.includes("Synthesizing")
+      step =>
+        step.type !== 'report' ||
+        step.content.includes('Generating') ||
+        step.content.includes('Synthesizing'),
     ).length > 0;
 
-  // Helper function to call the research endpoint
   const sendResearchQuery = async (
     query: string,
-    config: { breadth: number; depth: number; modelId: string }
-  ) => {
+    config: { breadth: number; depth: number; modelId: string },
+  ): Promise<boolean> => {
+    abortControllerRef.current?.abort();
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
+    let hadError = false;
+    let receivedReport = false;
+
     try {
       setIsLoading(true);
+      setErrorMessage(null);
       setProgress([]);
-      // Inform the user that research has started
-      setMessages((prev) => [
+      setFinalReport(null);
+
+      setMessages(prev => [
         ...prev,
         {
-          id: Date.now().toString(),
-          role: "assistant",
-          content: "Starting in-depth research based on your inputs...",
+          id: `${Date.now()}-start`,
+          role: 'assistant',
+          content: 'Starting in-depth research based on your inputs...',
         },
       ]);
 
-      const response = await fetch("/api/research", {
-        method: "POST",
+      const response = await fetch('/api/research', {
+        method: 'POST',
         headers: {
-          "Content-Type": "application/json",
+          'Content-Type': 'application/json',
         },
+        signal: controller.signal,
         body: JSON.stringify({
           query,
           breadth: config.breadth,
@@ -88,11 +116,21 @@ export function Chat({
         }),
       });
 
+      if (!response.ok) {
+        const message = await extractErrorMessage(
+          response,
+          'Failed to start research request.',
+        );
+        throw new Error(message);
+      }
+
       const reader = response.body?.getReader();
-      if (!reader) throw new Error("No reader available");
+      if (!reader) {
+        throw new Error('Unable to read research stream from server.');
+      }
 
       const textDecoder = new TextDecoder();
-      let buffer = "";
+      let buffer = '';
       const reportParts: string[] = [];
 
       while (true) {
@@ -100,72 +138,115 @@ export function Chat({
         if (done) break;
 
         buffer += textDecoder.decode(value, { stream: true });
-        const parts = buffer.split("\n\n");
-        buffer = parts.pop() || "";
+        const parts = buffer.split('\n\n');
+        buffer = parts.pop() || '';
 
         for (const part of parts) {
-          if (part.startsWith("data: ")) {
-            const jsonStr = part.substring(6).trim();
-            if (!jsonStr) continue;
-            try {
-              const event = JSON.parse(jsonStr);
-              if (event.type === "progress") {
-                if (event.step.type !== "report") {
-                  // Check for duplicates before adding this progress step.
-                  setProgress((prev) => {
-                    if (
-                      prev.length > 0 &&
-                      prev[prev.length - 1].content === event.step.content
-                    ) {
-                      return prev;
-                    }
-                    return [...prev, event.step];
-                  });
+          if (!part.startsWith('data: ')) continue;
+          const jsonStr = part.substring(6).trim();
+          if (!jsonStr) continue;
+
+          try {
+            const event = JSON.parse(jsonStr) as {
+              type: string;
+              step?: ProgressStep;
+              report?: string;
+              content?: string;
+              message?: string;
+            };
+
+            if (event.type === 'progress' && event.step) {
+              const step = event.step;
+              setProgress(prev => {
+                if (
+                  prev.length > 0 &&
+                  prev[prev.length - 1].content === step.content
+                ) {
+                  return prev;
                 }
-              } else if (event.type === "result") {
-                // Save the final report so we can download it later
-                setFinalReport(event.report);
-                setMessages((prev) => [
-                  ...prev,
-                  {
-                    id: Date.now().toString(),
-                    role: "assistant",
-                    content: event.report,
-                  },
-                ]);
-              } else if (event.type === "report_part") {
-                reportParts.push(event.content);
-              }
-            } catch (e) {
-              console.error("Error parsing event:", e);
+                return [...prev, step];
+              });
+            } else if (event.type === 'result' && event.report) {
+              receivedReport = true;
+              const report = event.report;
+              setFinalReport(report);
+              setMessages(prev => [
+                ...prev,
+                {
+                  id: `${Date.now()}-report`,
+                  role: 'assistant',
+                  content: report,
+                },
+              ]);
+            } else if (event.type === 'report_part' && event.content) {
+              reportParts.push(event.content);
+            } else if (event.type === 'error') {
+              hadError = true;
+              const msg =
+                event.message || 'An error occurred while conducting research.';
+              setErrorMessage(msg);
+              setMessages(prev => [
+                ...prev,
+                {
+                  id: `${Date.now()}-error`,
+                  role: 'assistant',
+                  content: `Research failed: ${msg}`,
+                },
+              ]);
             }
+          } catch (e) {
+            console.error('Error parsing SSE event:', e);
           }
         }
       }
 
-      if (reportParts.length > 0) {
-        // In case the report was sent in parts
-        const fullReport = reportParts.join("\n");
+      if (!hadError && reportParts.length > 0) {
+        receivedReport = true;
+        const fullReport = reportParts.join('\n');
         setFinalReport(fullReport);
-        setMessages((prev) => [
+        setMessages(prev => [
           ...prev,
           {
-            id: Date.now().toString(),
-            role: "assistant",
+            id: `${Date.now()}-report`,
+            role: 'assistant',
             content: fullReport,
           },
         ]);
       }
+
+      if (!hadError && !receivedReport) {
+        hadError = true;
+        const msg = 'Research stream ended before a report was generated.';
+        setErrorMessage(msg);
+        setMessages(prev => [
+          ...prev,
+          {
+            id: `${Date.now()}-incomplete`,
+            role: 'assistant',
+            content: `Research failed: ${msg}`,
+          },
+        ]);
+      }
+
+      return !hadError && receivedReport;
     } catch (error) {
-      console.error("Research error:", error);
-      setMessages((prev) => [
+      if (error instanceof Error && error.name === 'AbortError') {
+        return false;
+      }
+      const msg =
+        error instanceof Error
+          ? error.message
+          : 'There was an error conducting the research.';
+      setErrorMessage(msg);
+      setMessages(prev => [
         ...prev,
         {
-          id: Date.now().toString(),
-          role: "assistant",
-          content: "Sorry, there was an error conducting the research.",
+          id: `${Date.now()}-error`,
+          role: 'assistant',
+          content: `Research failed: ${msg}`,
         },
       ]);
+      return false;
     } finally {
       setIsLoading(false);
     }
@@ -173,99 +254,128 @@ export function Chat({
 
   const handleSubmit = async (
     userInput: string,
-    config: { breadth: number; depth: number; modelId: string }
+    config: { breadth: number; depth: number; modelId: string },
   ) => {
     if (!userInput.trim() || isLoading) return;
 
-    // Add user message immediately
-    setMessages((prev) => [
+    setErrorMessage(null);
+    setMessages(prev => [
       ...prev,
       {
-        id: Date.now().toString(),
-        role: "user",
+        id: `${Date.now()}-user`,
+        role: 'user',
         content: userInput,
       },
     ]);
 
     setIsLoading(true);
 
-    if (stage === "initial") {
-      // Add thinking message only for initial query
-      setMessages((prev) => [
+    if (stage === 'initial') {
+      setMessages(prev => [
         ...prev,
         {
-          id: "thinking",
-          role: "assistant",
-          content: "Thinking...",
+          id: 'thinking',
+          role: 'assistant',
+          content: 'Thinking...',
         },
       ]);
 
-      // Handle the user's initial query
       setInitialQuery(userInput);
 
       try {
-        const response = await fetch("/api/feedback", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
+        const response = await fetch('/api/feedback', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             query: userInput,
             numQuestions: 3,
             modelId: config.modelId,
           }),
         });
-        const data = await response.json();
-        const questions: string[] = data.questions || [];
-        setMessages((prev) => {
-          const filtered = prev.filter((m) => m.id !== "thinking");
+
+        if (!response.ok) {
+          const msg = await extractErrorMessage(
+            response,
+            'Failed to generate follow-up questions.',
+          );
+          throw new Error(msg);
+        }
+
+        const data = (await response.json()) as { questions?: string[] };
+        const questions = Array.isArray(data.questions) ? data.questions : [];
+
+        setMessages(prev => {
+          const filtered = prev.filter(m => m.id !== 'thinking');
           if (questions.length > 0) {
             const formattedQuestions = questions
               .map((q, index) => `${index + 1}. ${q}`)
-              .join("\n\n");
+              .join('\n\n');
             return [
               ...filtered,
               {
-                id: Date.now().toString(),
-                role: "assistant",
+                id: `${Date.now()}-questions`,
+                role: 'assistant',
                 content: `Please answer the following follow-up questions to help clarify your research:\n\n${formattedQuestions}`,
               },
             ];
           }
           return filtered;
         });
-        setStage("feedback");
+
+        if (questions.length > 0) {
+          setStage('feedback');
+        } else {
+          setStage('researching');
+          const succeeded = await sendResearchQuery(userInput, config);
+          setStage('initial');
+          if (succeeded) {
+            setMessages(prev => [
+              ...prev,
+              {
+                id: `${Date.now()}-complete`,
+                role: 'assistant',
+                content:
+                  'Research session complete. You can ask another question to start a new session.',
+              },
+            ]);
+          }
+        }
       } catch (error) {
-        console.error("Feedback generation error:", error);
-        setMessages((prev) => [
-          ...prev.filter((m) => m.id !== "thinking"),
+        const msg =
+          error instanceof Error
+            ? error.message
+            : 'There was an error generating follow-up questions.';
+        setErrorMessage(msg);
+        setMessages(prev => [
+          ...prev.filter(m => m.id !== 'thinking'),
           {
-            id: Date.now().toString(),
-            role: "assistant",
-            content: "Sorry, there was an error generating feedback questions.",
+            id: `${Date.now()}-feedback-error`,
+            role: 'assistant',
+            content: `Could not generate follow-up questions: ${msg}`,
           },
         ]);
       } finally {
         setIsLoading(false);
       }
-    } else if (stage === "feedback") {
-      // In feedback stage, combine the initial query and follow-up answers
+    } else if (stage === 'feedback') {
       const combined = `Initial Query: ${initialQuery}\nFollow-up Answers:\n${userInput}`;
-      setStage("researching");
+      setStage('researching');
       try {
-        await sendResearchQuery(combined, config);
+        const succeeded = await sendResearchQuery(combined, config);
+        if (succeeded) {
+          setMessages(prev => [
+            ...prev,
+            {
+              id: `${Date.now()}-complete`,
+              role: 'assistant',
+              content:
+                'Research session complete. You can ask another question to start a new session.',
+            },
+          ]);
+        }
       } finally {
         setIsLoading(false);
-        // Reset the stage so further messages will be processed
-        setStage("initial");
-        // Inform the user that a new research session can be started
-        setMessages((prev) => [
-          ...prev,
-          {
-            id: Date.now().toString(),
-            role: "assistant",
-            content:
-              "Research session complete. You can now ask another question to begin a new research session.",
-          },
-        ]);
+        setStage('initial');
       }
     }
   };
@@ -274,39 +384,38 @@ export function Chat({
     <div className="flex w-full h-full relative">
       {/* Main container with dynamic width */}
       <motion.div
-        className={`mx-auto flex flex-col h-full pt-10 ${
-          hasStartedResearch ? "md:mr-0" : "md:mx-auto"
+        className={`mx-auto flex flex-col h-full pt-12 ${
+          hasStartedResearch ? 'md:mr-0' : 'md:mx-auto'
         }`}
-        initial={{ width: "100%", maxWidth: "800px" }}
+        initial={{ width: '100%', maxWidth: '800px' }}
         animate={{
-          width: !isMobile && hasStartedResearch ? "55%" : "100%",
-          maxWidth: !isMobile && hasStartedResearch ? "1000px" : "800px",
+          width: !isMobile && hasStartedResearch ? '55%' : '100%',
+          maxWidth: !isMobile && hasStartedResearch ? '1000px' : '800px',
         }}
-        transition={{ duration: 0.3, ease: "easeInOut" }}
+        transition={{ duration: 0.3, ease: 'easeInOut' }}
       >
         {/* Messages Container */}
         <div
           ref={containerRef}
           className={`${
-            showProgress ? "hidden md:block" : "block"
+            showProgress ? 'hidden md:block' : 'block'
           } flex-1 overflow-y-auto relative`}
         >
-          {/* Welcome Message (if no research started and no messages) */}
           {!hasStartedResearch && messages.length === 0 && (
             <div className="absolute inset-0 flex items-center justify-center">
               <motion.div
                 initial={{ opacity: 0, scale: 0.95 }}
                 animate={{ opacity: 1, scale: 1 }}
                 transition={{
-                  type: "spring",
+                  type: 'spring',
                   stiffness: 100,
                   damping: 20,
                 }}
                 className="relative text-center space-y-4 p-4 md:p-12
-                  before:absolute before:inset-0 
+                  before:absolute before:inset-0
                   before:bg-gradient-to-b before:from-primary/[0.03] before:to-primary/[0.01]
                   before:rounded-[32px] before:blur-xl before:-z-10
-                  after:absolute after:inset-0 
+                  after:absolute after:inset-0
                   after:bg-gradient-to-br after:from-primary/[0.08] after:via-transparent after:to-primary/[0.03]
                   after:rounded-[32px] after:blur-md after:-z-20"
               >
@@ -318,7 +427,7 @@ export function Chat({
                   transition={{
                     duration: 5,
                     repeat: Infinity,
-                    ease: "easeInOut",
+                    ease: 'easeInOut',
                   }}
                   className="relative"
                 >
@@ -330,10 +439,9 @@ export function Chat({
                     transition={{
                       duration: 3,
                       repeat: Infinity,
-                      ease: "easeInOut",
+                      ease: 'easeInOut',
                     }}
-                    className="absolute inset-0 bg-gradient-to-r from-primary/20 to-primary/30 
-                      blur-2xl rounded-full -z-10"
+                    className="absolute inset-0 bg-gradient-to-r from-primary/20 to-primary/30 blur-2xl rounded-full -z-10"
                   />
                   <BrainCircuitIcon className="w-12 h-12 mx-auto text-primary drop-shadow-[0_0_15px_rgba(var(--primary),0.3)]" />
                 </motion.div>
@@ -343,8 +451,7 @@ export function Chat({
                     initial={{ opacity: 0 }}
                     animate={{ opacity: 1 }}
                     transition={{ delay: 0.2 }}
-                    className="text-base md:text-2xl font-semibold bg-clip-text text-transparent 
-                      bg-gradient-to-r from-primary via-primary/90 to-primary/80"
+                    className="text-base md:text-2xl font-semibold bg-clip-text text-transparent bg-gradient-to-r from-primary via-primary/90 to-primary/80"
                   >
                     Open Deep Research
                   </motion.h2>
@@ -353,11 +460,11 @@ export function Chat({
                     initial={{ opacity: 0 }}
                     animate={{ opacity: 1 }}
                     transition={{ delay: 0.3 }}
-                    className="text-xs md:text-base text-muted-foreground/80 max-w-[340px] mx-auto leading-relaxed"
+                    className="text-xs md:text-base text-muted-foreground/80 max-w-[360px] mx-auto leading-relaxed"
                   >
-                    An open source alternative to OpenAI and Gemini's deep
-                    research capabilities. Ask any question to generate a
-                    comprehensive report.
+                    Recursive web research powered by OpenAI-compatible models
+                    and Firecrawl. Ask any question to generate a cited Markdown
+                    report.
                   </motion.p>
 
                   <motion.div
@@ -370,13 +477,9 @@ export function Chat({
                       href="https://github.com/fdarkaou/open-deep-research"
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex items-center px-2 py-1 md:px-6 md:py-2.5 text-xs md:text-sm font-medium 
-                        bg-gradient-to-r from-primary/10 to-primary/5 hover:from-primary/15 hover:to-primary/10
-                        text-primary hover:text-primary/90 rounded-full transition-all duration-300
-                        shadow-[0_0_0_1px_rgba(var(--primary),0.1)] hover:shadow-[0_0_0_1px_rgba(var(--primary),0.2)]
-                        hover:scale-[1.02]"
+                      className="inline-flex items-center px-3 py-1.5 md:px-6 md:py-2.5 text-xs md:text-sm font-medium bg-gradient-to-r from-primary/10 to-primary/5 hover:from-primary/15 hover:to-primary/10 text-primary hover:text-primary/90 rounded-full transition-all duration-300 shadow-[0_0_0_1px_rgba(var(--primary),0.1)] hover:shadow-[0_0_0_1px_rgba(var(--primary),0.2)] hover:scale-[1.02]"
                     >
-                      <GithubIcon className="w-4 h-4 mr-1" />
+                      <GithubIcon className="w-4 h-4 mr-1.5" />
                       View source code
                     </a>
                   </motion.div>
@@ -387,13 +490,22 @@ export function Chat({
 
           {/* Messages */}
           <div className="p-4 md:p-6 space-y-6">
-            {messages.map((message) => (
+            {messages.map(message => (
               <PreviewMessage key={message.id} message={message} />
             ))}
+            {errorMessage && (
+              <div
+                role="alert"
+                className="flex items-start gap-2.5 rounded-xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive"
+              >
+                <AlertCircleIcon className="mt-0.5 h-4 w-4 shrink-0" />
+                <span>{errorMessage}</span>
+              </div>
+            )}
             <div ref={messagesEndRef} className="h-4" />
             {finalReport && (
               <div className="mt-4">
-                <DownloadTxtButton reportText={finalReport} />
+                <DownloadReportButton reportText={finalReport} />
               </div>
             )}
           </div>
@@ -406,11 +518,11 @@ export function Chat({
               onSubmit={handleSubmit}
               isLoading={isLoading}
               placeholder={
-                stage === "initial"
-                  ? "What would you like to research?"
-                  : stage === "feedback"
-                  ? "Please provide your answers to the follow-up questions..."
-                  : "Research in progress..."
+                stage === 'initial'
+                  ? 'What would you like to research?'
+                  : stage === 'feedback'
+                    ? 'Please provide your answers to the follow-up questions...'
+                    : 'Research in progress...'
               }
             />
           </div>
@@ -420,12 +532,12 @@ export function Chat({
       {/* Research Progress Panel */}
       <motion.div
         className={`
-          pt-10 fixed md:relative
+          pt-12 fixed md:relative
           inset-0 md:inset-auto
           bg-background md:bg-transparent
           md:w-[45%]
-          ${showProgress ? "flex" : "hidden md:flex"}
-          ${hasStartedResearch ? "md:flex" : "md:hidden"}
+          ${showProgress ? 'flex' : 'hidden md:flex'}
+          ${hasStartedResearch ? 'md:flex' : 'md:hidden'}
         `}
         initial={{ opacity: 0, x: 20 }}
         animate={{ opacity: 1, x: 0 }}
@@ -434,9 +546,10 @@ export function Chat({
         <ResearchProgress progress={progress} isLoading={isLoading} />
       </motion.div>
 
-      {/* Mobile Toggle Button - Only show when research has started */}
+      {/* Mobile Toggle Button */}
       {hasStartedResearch && (
         <button
+          type="button"
           onClick={() => setShowProgress(!showProgress)}
           className={`
             md:hidden
@@ -450,7 +563,7 @@ export function Chat({
             rounded-full
             shadow-lg
             transition-transform
-            ${showProgress ? "rotate-180" : ""}
+            ${showProgress ? 'rotate-180' : ''}
           `}
           aria-label="Toggle research progress"
         >

@@ -1,25 +1,25 @@
+'use client';
+
 import React from 'react';
 import { DownloadIcon } from 'lucide-react';
 
-interface DownloadTxtButtonProps {
+interface DownloadReportButtonProps {
   reportText: string;
   fileName?: string;
 }
 
-const DownloadTxtButton: React.FC<DownloadTxtButtonProps> = ({
+export function DownloadReportButton({
   reportText,
-  fileName = 'research_report.txt',
-}) => {
+  fileName = 'research_report.md',
+}: DownloadReportButtonProps) {
   const handleDownload = () => {
-    // Create a blob from the report text content.
-    const blob = new Blob([reportText], { type: 'text/plain;charset=utf-8' });
-    // Create a temporary URL for the blob.
+    const blob = new Blob([reportText], {
+      type: 'text/markdown;charset=utf-8',
+    });
     const url = window.URL.createObjectURL(blob);
-    // Create a temporary anchor element.
     const link = document.createElement('a');
     link.href = url;
     link.download = fileName;
-    // Append the link, trigger click, remove it, and revoke the URL.
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -28,6 +28,7 @@ const DownloadTxtButton: React.FC<DownloadTxtButtonProps> = ({
 
   return (
     <button
+      type="button"
       onClick={handleDownload}
       className="
         group
@@ -59,9 +60,9 @@ const DownloadTxtButton: React.FC<DownloadTxtButtonProps> = ({
     >
       <div className="absolute inset-0 bg-gradient-to-br from-transparent via-background/5 to-muted/10 opacity-0 group-hover:opacity-100 transition-opacity duration-300 rounded-lg" />
       <DownloadIcon className="w-4 h-4" />
-      <span>Download Report</span>
+      <span>Download Markdown (.md)</span>
     </button>
   );
-};
+}
 
-export default DownloadTxtButton;
+export default DownloadReportButton;

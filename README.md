@@ -1,51 +1,45 @@
-# Open Deep Research Web UI
+# Open Deep Research
 
-A modern, interactive web interface built on top of the original [Deep Research CLI](https://github.com/dzhng/deep-research) project. This web app transforms the command-line research assistant into an intuitive, visually appealing experience using Next.js and shadcn/ui.
+An open-source web interface for recursive web research, built with Next.js, the Vercel AI SDK, and Firecrawl. Give it a topic, answer a few clarifying questions, and it plans search queries, crawls sources in parallel, recurses into follow-up questions across configurable breadth and depth, and outputs a cited Markdown report.
 
-## Overview
+Based on the original [dzhng/deep-research](https://github.com/dzhng/deep-research) CLI.
 
-Open Deep Research Web UI is an AI-powered research assistant that transforms the original CLI tool into a modern web interface using Next.js and shadcn/ui. Try it out at [anotherwrapper.com/open-deep-research](https://anotherwrapper.com/open-deep-research) with your own API keys, or host it yourself.
+## Architecture
 
-The system combines search engines (via FireCrawl), web scraping, and language models (via OpenAI) to perform deep research on any topic. Key features include:
+```mermaid
+flowchart TD
+    A["User Query"] --> B["/api/feedback: Clarifying Questions"]
+    B --> C["Combined Research Brief"]
+    C --> D["/api/research (SSE Stream)"]
+    D --> E["Generate SERP Queries (up to breadth)"]
+    E --> F["Parallel Firecrawl Search (p-limit concurrency)"]
+    F --> G["Extract Learnings & Follow-up Questions"]
+    G --> H{"depth > 1 and follow-ups?"}
+    H -- "Yes (depth - 1, ceil(breadth / 2))" --> E
+    H -- "No" --> I["Deduplicate Learnings & Source URLs"]
+    I --> J["Synthesize Markdown Report"]
+    J --> K["Render in UI & Export .md"]
+```
 
-- **Intelligent Research Process:**
+## Features
 
-  - Performs iterative research by recursively exploring topics in depth
-  - Uses LLMs to generate targeted search queries based on research goals
-  - Creates follow-up questions to better understand research needs
-  - Processes multiple searches and results in parallel for efficiency
-  - Configurable depth and breadth parameters to control research scope
+- **Recursive multi-hop research**: Generates SERP queries, scrapes pages with Firecrawl, extracts concrete learnings and follow-up questions, and recurses with halved breadth until reaching the configured depth.
+- **Bounded parallel execution**: Runs search and extraction queries concurrently via `p-limit` (configurable with `CONCURRENCY_LIMIT`) while streaming live progress over Server-Sent Events (SSE).
+- **OpenAI-compatible providers**: Works out of the box with OpenAI (`gpt-5-mini`, `gpt-5`, `gpt-4.1-mini`, `o4-mini`) or any OpenAI-compatible API via `OPENAI_BASE_URL` and `OPENAI_MODEL` (OpenRouter, Ollama, vLLM, Azure OpenAI).
+- **Markdown export**: Renders reports with GitHub Flavored Markdown and exports directly to `research_report.md`.
+- **Optional bring-your-own-keys mode**: Supports server-side `.env.local` keys for self-hosting or HTTP-only cookie key entry for shared deployments.
 
-- **Research Output:**
-
-  - Produces detailed markdown reports with findings and sources
-  - Real-time progress tracking of research steps
-  - Built-in markdown viewer for reviewing results
-  - Downloadable research reports
-
-- **Modern Interface:**
-  - Interactive controls for adjusting research parameters
-  - Visual feedback for ongoing research progress
-  - HTTP-only cookie storage for API keys
-
-The system maintains the core research capabilities of the original CLI while providing an intuitive visual interface for controlling and monitoring the research process.
-
-## Sponsors
-
-This project is proudly sponsored by [AnotherWrapper](https://anotherwrapper.com).
-
-[![Sponsored by Anotherwrapper](https://anotherwrapper.com/og.png)](https://anotherwrapper.com)
-
-## Getting Started
+## Quickstart
 
 ### Prerequisites
 
-- Node.js v14 or later
-- API keys for OpenAI and FireCrawl
+- Node.js 20 or later (Node 22 recommended)
+- An OpenAI (or OpenAI-compatible) API key
+- A [Firecrawl](https://www.firecrawl.dev) API key (or a self-hosted Firecrawl instance)
 
-### Installation
+### Setup
 
-1. **Clone and Install**
+1. Clone the repository and install dependencies:
 
    ```bash
    git clone https://github.com/fdarkaou/open-deep-research.git
@@ -53,36 +47,82 @@ This project is proudly sponsored by [AnotherWrapper](https://anotherwrapper.com
    npm install
    ```
 
-2. **Configure Environment**
-
-   Create `.env.local` and add:
+2. Copy `.env.example` to `.env.local` and fill in your keys:
 
    ```bash
-   OPENAI_API_KEY=your-openai-api-key
-   FIRECRAWL_KEY=your-firecrawl-api-key
-   NEXT_PUBLIC_ENABLE_API_KEYS=false  # Set to false to disable API key dialog
+   cp .env.example .env.local
    ```
 
-3. **Run the App**
+   ```env
+   OPENAI_API_KEY=sk-...
+   FIRECRAWL_KEY=fc-...
+   NEXT_PUBLIC_ENABLE_API_KEYS=false
+   ```
+
+3. Start the development server:
+
    ```bash
    npm run dev
    ```
-   Visit [http://localhost:3000](http://localhost:3000)
 
-## API Key Management
+   Open [http://localhost:3000](http://localhost:3000).
 
-By default (`NEXT_PUBLIC_ENABLE_API_KEYS=true`), the app includes an API key input dialog that allows users to try out the research assistant directly in their browser using their own API keys. Keys are stored securely in HTTP-only cookies and are never exposed to client-side JavaScript.
+## Environment Variables
 
-For your own deployment, you can disable this dialog by setting `NEXT_PUBLIC_ENABLE_API_KEYS=false` and configure the API keys directly in your `.env.local` file instead.
+| Variable | Required | Default | Description |
+| --- | --- | --- | --- |
+| `OPENAI_API_KEY` | Yes* | - | API key for OpenAI or an OpenAI-compatible endpoint (`OPENAI_KEY` is also supported as a fallback). |
+| `OPENAI_BASE_URL` | No | OpenAI default | Custom base URL for OpenRouter, Ollama, vLLM, or Azure OpenAI gateways. |
+| `OPENAI_MODEL` | No | UI selection (`gpt-5-mini`) | Forces a specific model ID for all server requests (useful with custom providers). |
+| `FIRECRAWL_KEY` | Yes* | - | Firecrawl API key used for web search and Markdown scraping. |
+| `FIRECRAWL_BASE_URL` | No | Firecrawl Cloud | Base URL for a self-hosted Firecrawl instance (for example, `http://localhost:3002`). |
+| `CONCURRENCY_LIMIT` | No | `2` | Maximum number of concurrent search and extraction tasks across recursion levels. |
+| `NEXT_PUBLIC_ENABLE_API_KEYS` | No | `false` | Set to `true` to show the browser API key modal and store user-supplied keys in HTTP-only cookies. |
+
+\* Not required in `.env.local` when `NEXT_PUBLIC_ENABLE_API_KEYS=true`.
+
+## Self-Hosting & Custom Providers
+
+### OpenRouter
+
+```env
+OPENAI_API_KEY=sk-or-v1-...
+OPENAI_BASE_URL=https://openrouter.ai/api/v1
+OPENAI_MODEL=anthropic/claude-sonnet-4
+```
+
+### Local Models (Ollama / vLLM)
+
+```env
+OPENAI_API_KEY=ollama
+OPENAI_BASE_URL=http://localhost:11434/v1
+OPENAI_MODEL=qwen3:14b
+```
+
+Make sure the model you select supports structured JSON outputs for query planning and learning extraction.
+
+### Self-Hosted Firecrawl
+
+Point `FIRECRAWL_BASE_URL` at your own Firecrawl deployment:
+
+```env
+FIRECRAWL_BASE_URL=http://localhost:3002
+FIRECRAWL_KEY=local
+```
+
+## Development & Verification
+
+```bash
+npm run typecheck   # TypeScript strict type check
+npm test            # Unit tests (Vitest)
+npm run build       # Production Next.js build
+```
 
 ## License
 
-MIT License. Feel free to use and modify the code for your own projects as you wish.
+MIT. See [LICENSE](./LICENSE).
 
 ## Acknowledgements
 
-- **Original CLI:** [dzhng/deep-research](https://github.com/dzhng/deep-research)
-- **Sponsor:** [AnotherWrapper](https://anotherwrapper.com)
-- **Tools:** Next.js, shadcn/ui, anotherwrapper, Vercel AI SDK
-
-Happy researching!
+- Original research loop: [dzhng/deep-research](https://github.com/dzhng/deep-research)
+- Built with [Next.js](https://nextjs.org), [Vercel AI SDK](https://sdk.vercel.ai), [Firecrawl](https://www.firecrawl.dev), and [shadcn/ui](https://ui.shadcn.com)
